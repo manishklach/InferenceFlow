@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.0 — Operator-signed receipts
+
+Added opt-in Ed25519 receipt signing, operator key rotation, and offline signature verification in the Python SDK. See the [release notes](docs/releases/v0.6.0.md).
+
 ## v0.5.0 — One-command GPU attachment
 
 Attach existing AWS EC2 and Runpod GPU workers to the same control plane. See the [release notes](docs/releases/v0.5.0.md).
