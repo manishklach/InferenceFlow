@@ -301,6 +301,8 @@ def submit_chat(request, body, tenant, session, key):
 def chat_result(tenant, job_id, preview=False):
     with Session() as session:
         work = session.scalar(select(Work).where(Work.tenant_id == tenant, Work.job_id == job_id))
+        if work is None:
+            raise svc.Problem(404, "not_found")
         if work.status not in svc.TERMINAL:
             if work.status == "billing_pending":
                 raise svc.Problem(503, "usage_pending")
