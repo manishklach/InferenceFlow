@@ -34,6 +34,25 @@ class Submit(Strict):
         return self
 
 
+class ChatRequest(Strict):
+    model: Literal["qwen3-4b"]
+    messages: list[Message] = Field(min_length=1, max_length=100)
+    max_tokens: int = Field(default=256, ge=1, le=2048)
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    top_p: float = Field(default=1, gt=0, le=1)
+    stream: bool = False
+
+    def as_job(self):
+        item = Item(custom_id="chat-stream" if self.stream else "chat", messages=self.messages, max_output_tokens=self.max_tokens,
+                    temperature=self.temperature, top_p=self.top_p)
+        return Submit(model=self.model, requests=[item], deadline_seconds=120)
+
+
+class StreamPreview(Strict):
+    epoch: int
+    content: str = Field(max_length=200000)
+
+
 class Completion(Strict):
     epoch: int
     worker_start_delay_seconds: float | None = Field(default=None, ge=0, le=86400, allow_inf_nan=False)

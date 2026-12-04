@@ -548,6 +548,7 @@ def purge(s):
     ):
         r.payload = None
         r.output = None
+        r.stream_preview = None
         s.add(Audit(kind="content_purged", reference=r.id))
 
 

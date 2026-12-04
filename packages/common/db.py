@@ -129,6 +129,7 @@ class Work(Base):
     custom_id: Mapped[str] = mapped_column(String)
     payload: Mapped[str | None] = mapped_column(Text)
     output: Mapped[str | None] = mapped_column(Text)
+    stream_preview: Mapped[str | None] = mapped_column(Text)
     prompt_sha256: Mapped[str | None] = mapped_column(String(64))
     payload_sha256: Mapped[str | None] = mapped_column(String(64))
     output_sha256: Mapped[str | None] = mapped_column(String(64))

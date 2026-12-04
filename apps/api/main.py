@@ -1,11 +1,13 @@
+import asyncio
 import json
+import time
 import secrets
 from datetime import timedelta
 from contextlib import asynccontextmanager
 import jwt
 import stripe
 from fastapi import FastAPI, Depends, Request, Header, Query
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text, case
@@ -17,6 +19,7 @@ from packages.common.db import Session, Tenant, Wallet, Key, Job, Work, Worker, 
 from packages.common.security import digest_candidates, digest, token, encrypt, decrypt, validate_url
 from packages.common.schemas import Submit, Completion, Registration, NamedKey, Checkout, Telemetry, Poll, ProbeRequest, ProbeResponse
 from packages.common import service as svc
+from packages.common.schemas import ChatRequest, StreamPreview
 from packages.common.experiment_readiness import compatible as experiment_compatible
 from packages.common.payments import handle_event
 from apps.api.oidc import router as oidc_router
@@ -251,12 +254,20 @@ def revoke_key(request: Request, kid: str, t=Depends(dashboard), s=Depends(db)):
 @app.get("/v1/models")
 def models(request: Request, t=Depends(customer)):
     cfg = settings()
+    model_id = "qwen3-4b"
     return result(
         request,
         {
+            "object": "list",
+            "data": [{
+                "id": model_id,
+                "object": "model",
+                "created": 1792694993,  # First published in the InferenceFlow API catalog.
+                "owned_by": "inferenceflow",
+            }],
             "models": [
                 {
-                    "id": "qwen3-4b",
+                    "id": model_id,
                     "display_name": "Qwen3 4B",
                     "revision": cfg.model_revision,
                     "tokenizer_revision": cfg.model_revision,
@@ -273,6 +284,88 @@ def models(request: Request, t=Depends(customer)):
             ]
         },
     )
+
+
+def submit_chat(request, body, tenant, session, key):
+    job = svc.submit(session, tenant, body.as_job(), key,
+                     readiness=request.headers.get("X-Experiment-Readiness"), received_at=request.state.received_at)
+    identity = job.id, int(job.created_at.timestamp())
+    if body.stream:
+        work = session.scalar(select(Work).where(Work.job_id == job.id).with_for_update())
+        if work.status == "queued" and work.stream_preview is None:
+            work.stream_preview = ""
+    session.commit()  # Workers can claim this request while the client waits.
+    return identity
+
+
+def chat_result(tenant, job_id, preview=False):
+    with Session() as session:
+        work = session.scalar(select(Work).where(Work.tenant_id == tenant, Work.job_id == job_id))
+        if work.status not in svc.TERMINAL:
+            if work.status == "billing_pending":
+                raise svc.Problem(503, "usage_pending")
+            if preview and work.status == "running" and work.stream_preview:
+                return {"preview": decrypt(work.stream_preview), "epoch": work.epoch}
+            return None
+        if work.status != "succeeded":
+            raise svc.Problem(504 if work.status == "expired" else 503, "inference_" + work.status)
+        return {**item(work), "epoch": work.epoch}
+
+
+async def stream_chat(tenant, job_id, created, model):
+    base = {"id": "chatcmpl-" + job_id, "object": "chat.completion.chunk", "created": created, "model": model}
+
+    def event(delta, finish=None):
+        choice = {"index": 0, "delta": delta, "finish_reason": finish}
+        return "data: " + json.dumps({**base, "choices": [choice]}) + "\n\n"
+
+    yield event({"role": "assistant"})
+    emitted = ""
+    epoch = None
+    deadline = time.monotonic() + 120
+    try:
+        while time.monotonic() < deadline:
+            state = await asyncio.to_thread(chat_result, tenant, job_id, True)
+            if state is not None:
+                content = state.get("preview", state.get("output_text"))
+                if content is None or not content.startswith(emitted) or (emitted and state["epoch"] != epoch):
+                    raise svc.Problem(503, "stream_interrupted")
+                if len(content) > len(emitted):
+                    yield event({"content": content[len(emitted):]})
+                    emitted, epoch = content, state["epoch"]
+                if "preview" not in state:
+                    yield event({}, state["finish_reason"])
+                    yield "data: [DONE]\n\n"
+                    return
+            await asyncio.sleep(0.1)
+        raise svc.Problem(504, "inference_timeout")
+    except svc.Problem as exc:
+        yield "data: " + json.dumps({"error": {"message": exc.code, "code": exc.code}}) + "\n\n"
+
+
+@app.post("/v1/chat/completions", responses={
+    200: {"description": "Completed chat response, or server-sent events when stream is true.",
+          "content": {"text/event-stream": {"schema": {"type": "string"}}}},
+})
+async def chat_completion(request: Request, body: ChatRequest, idempotency_key: str | None = Header(default=None),
+                          tenant=Depends(customer), session=Depends(db)):
+    key = uid() if idempotency_key is None else idempotency_key
+    job_id, created = await asyncio.to_thread(submit_chat, request, body, tenant, session, key)
+    if body.stream:
+        return StreamingResponse(stream_chat(tenant, job_id, created, body.model), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        output = await asyncio.to_thread(chat_result, tenant, job_id)
+        if output is not None:
+            usage = output["usage"]
+            return {"id": "chatcmpl-" + job_id, "object": "chat.completion", "model": body.model,
+                    "created": created, "choices": [{"index": 0, "message": {"role": "assistant",
+                    "content": output["output_text"]}, "finish_reason": output["finish_reason"]}],
+                    "usage": {"prompt_tokens": usage["input_tokens"], "completion_tokens": usage["output_tokens"],
+                              "total_tokens": usage["input_tokens"] + usage["output_tokens"]}}
+        await asyncio.sleep(0.5)
+    raise svc.Problem(504, "inference_timeout")
 
 
 @app.post("/v1/jobs", status_code=202)
@@ -603,6 +696,9 @@ def poll(request: Request, body: Poll | None = None, wid=Depends(worker_auth), s
             svc.terminal(s, r, "expired")
             continue
         r.status = "running"
+        streaming = r.stream_preview is not None
+        if streaming:
+            r.stream_preview = ""
         r.started_at = r.started_at or now()
         from packages.common.db import ExecutionAttempt
         from packages.common.scheduling import worker_identity
@@ -616,6 +712,7 @@ def poll(request: Request, body: Poll | None = None, wid=Depends(worker_auth), s
                 "id": r.id,
                 "epoch": r.epoch,
                 "prompt_tokens": r.prompt_tokens,
+                "stream": streaming,
                 "payload": decrypt(r.payload),
                 "identity": {
                     "repo": version.repo,
@@ -674,6 +771,17 @@ def acknowledge_probe(body: ProbeResponse, wid=Depends(worker_auth), s=Depends(d
         raise svc.Problem(409, "stale_readiness_challenge")
     probe.completed_at = probe.completed_at or now()
     return {"ready": True}
+
+
+@app.post("/internal/workers/requests/{rid}/preview")
+def stream_preview(rid: str, body: StreamPreview, wid=Depends(worker_auth), s=Depends(db)):
+    work = s.scalar(select(Work).where(Work.id == rid).with_for_update())
+    if (not work or work.stream_preview is None or work.status != "running" or work.worker_id != wid
+            or work.epoch != body.epoch or work.lease_until <= now()
+            or work.worker_generation != s.get(Worker, wid).generation):
+        raise svc.Problem(409, "stale_lease")
+    work.stream_preview = encrypt(body.content)
+    return {"accepted": True}
 
 
 @app.post("/internal/workers/requests/{rid}/finalize")

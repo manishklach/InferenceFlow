@@ -1,11 +1,12 @@
 import asyncio
 import json
 import time
+from threading import Event
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import pytest
 from sqlalchemy import select, text, func
-from packages.common.db import Session, Work, Wallet, Job, Usage, Ledger, now
+from packages.common.db import Session, Work, Worker, Wallet, Job, Usage, Ledger, now
 from packages.common.service import (
     account,
     new_key,
@@ -42,11 +43,11 @@ def body(n=1, **kwargs):
     }
 
 
-def register(client):
+def register(client, worker_id="worker"):
     r = client.post(
         "/internal/workers/register",
         headers={"Authorization": "Bearer local-worker-only"},
-        json={"id": "worker", "capacity": 16},
+        json={"id": worker_id, "capacity": 16},
     )
     assert r.status_code == 200, r.text
     return {"Authorization": "Bearer " + r.json()["worker_token"]}
@@ -71,6 +72,95 @@ def drain(client, wh):
                 "/internal/workers/requests/" + i["id"] + "/finalize", headers=wh, json={"epoch": i["epoch"], **o}
             )
             assert r.status_code == 200, r.text
+
+
+def test_chat_completion_survives_worker_loss_and_replay(client, headers):
+    first = register(client, "first")
+    payload = {"model": "qwen3-4b", "messages": [{"role": "user", "content": "Hello"}]}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(client.post, "/v1/chat/completions", headers=headers, json=payload)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with Session.begin() as session:
+                schedule(session)
+            claims = client.post("/internal/workers/poll", headers=first).json()["items"]
+            if claims:
+                break
+            time.sleep(0.05)
+        assert len(claims) == 1
+        claim = claims[0]
+        replacement = register(client, "replacement")
+        with Session.begin() as session:
+            session.get(Worker, "first").heartbeat = now() - timedelta(hours=1)
+            session.get(Work, claim["id"]).lease_until = now() - timedelta(seconds=1)
+        with Session.begin() as session:
+            schedule(session)
+        with Session.begin() as session:
+            session.get(Work, claim["id"]).eligible_at = now() - timedelta(seconds=1)
+        drain(client, replacement)
+        response = pending.result(timeout=2)
+    assert response.status_code == 200, response.text
+    completion = response.json()
+    assert completion["choices"][0]["message"]["content"].startswith("MOCK")
+    stale = client.post("/internal/workers/requests/" + claim["id"] + "/finalize", headers=first,
+                        json={"epoch": claim["epoch"], "output_text": "late", "input_tokens": 1, "output_tokens": 1})
+    assert stale.status_code == 409
+    replay = client.post("/v1/chat/completions", headers=headers, json=payload)
+    assert replay.json() == completion
+    with Session.begin() as session:
+        record = session.scalars(select(Usage)).one()
+        assert completion["usage"] == {
+            "prompt_tokens": record.input_tokens,
+            "completion_tokens": record.output_tokens,
+            "total_tokens": record.input_tokens + record.output_tokens,
+        }
+        assert session.scalar(select(func.count()).select_from(Ledger).where(Ledger.kind == "capture")) == 1
+        assert reconcile(session) == []
+
+
+def test_stream_preview_and_settled_receipt(client, headers, monkeypatch):
+    from apps.api import main
+
+    preview_read = Event()
+    read = main.chat_result
+
+    def observe(*args):
+        state = read(*args)
+        if state and state.get("preview") == "Hel":
+            preview_read.set()
+        return state
+
+    monkeypatch.setattr(main, "chat_result", observe)
+    worker = register(client)
+    payload = {"model": "qwen3-4b", "messages": [{"role": "user", "content": "Hi"}], "stream": True}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(client.post, "/v1/chat/completions", headers=headers, json=payload)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with Session.begin() as session:
+                schedule(session)
+            claims = client.post("/internal/workers/poll", headers=worker).json()["items"]
+            if claims:
+                break
+            time.sleep(0.05)
+        claim, = claims
+        assert claim["stream"]
+        path = "/internal/workers/requests/" + claim["id"]
+        epoch = claim["epoch"]
+        assert client.post(path + "/preview", headers=worker, json={"epoch": epoch-1, "content": "late"}).status_code == 409
+        assert client.post(path + "/preview", headers=worker, json={"epoch": epoch, "content": "Hel"}).status_code == 200
+        assert preview_read.wait(3)
+        response = client.post(path + "/finalize", headers=worker, json={"epoch": epoch, "output_text": "Hello",
+                               "input_tokens": claim["prompt_tokens"], "output_tokens": 2})
+        assert response.status_code == 200, response.text
+        stream = pending.result(timeout=3)
+    frames = [line.removeprefix("data: ") for line in stream.text.splitlines() if line]
+    assert frames.pop() == "[DONE]"
+    chunks = [json.loads(frame) for frame in frames]
+    assert [c["choices"][0]["delta"].get("content") for c in chunks] == [None, "Hel", "lo", None]
+    jid = chunks[0]["id"].removeprefix("chatcmpl-")
+    receipt, = client.get(f"/v1/jobs/{jid}/receipts", headers=headers).json()["items"]
+    assert receipt["receipt"]["usage"] == {"input_tokens": claim["prompt_tokens"], "output_tokens": 2}
 
 
 def test_lifecycle_100_order_billing(client, headers, tenant):

@@ -47,11 +47,13 @@ class MockInferenceEngine:
     async def ready(self):
         return True
 
-    async def execute(self, item):
+    async def execute(self, item, on_delta=None):
         await asyncio.sleep(settings().mock_latency_seconds)
         data = item["payload"]
         content = " ".join(m["content"] for m in data["messages"])
         text = ("MOCK " + hashlib.sha256(content.encode()).hexdigest())[: data["max_output_tokens"]]
+        if on_delta is not None:
+            await on_delta(text)
         return {
             "output_text": text,
             "input_tokens": item["prompt_tokens"],
@@ -143,7 +145,7 @@ class VllmInferenceEngine:
             pass
         return values
 
-    async def execute(self, item):
+    async def execute(self, item, on_delta=None):
         start = time.monotonic()
         self.overlap.observe()
         self.overlap.active += 1
@@ -152,7 +154,7 @@ class VllmInferenceEngine:
         result = None
         outcome = "interrupted"
         try:
-            result = await self._execute(item)
+            result = await self._execute(item) if on_delta is None else await self._execute(item, on_delta)
             outcome = "succeeded"
             self.overlap.completed += 1
         except Exception:
@@ -188,20 +190,21 @@ class VllmInferenceEngine:
         except OSError:
             self.overlap.trace_errors += 1
 
-    async def _execute(self, item):
+    async def _execute(self, item, on_delta=None):
         p = item["payload"]
-        r = await self.client.post(
-            "/v1/chat/completions",
-            json={
-                "model": served_model_name(),
-                "messages": p["messages"],
-                "max_tokens": p["max_output_tokens"],
-                "temperature": p["temperature"],
-                "top_p": p["top_p"],
-                "stream": False,
-                "chat_template_kwargs": {"enable_thinking": False},
-            },
-        )
+        payload = {
+            "model": served_model_name(),
+            "messages": p["messages"],
+            "max_tokens": p["max_output_tokens"],
+            "temperature": p["temperature"],
+            "top_p": p["top_p"],
+            "stream": on_delta is not None,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        if on_delta is not None:
+            payload["stream_options"] = {"include_usage": True}
+            return await self._read_stream(payload, on_delta)
+        r = await self.client.post("/v1/chat/completions", json=payload)
         r.raise_for_status()
         data = r.json()
         choice = data["choices"][0]
@@ -212,3 +215,32 @@ class VllmInferenceEngine:
             "output_tokens": usage.get("completion_tokens"),
             "finish_reason": choice["finish_reason"],
         }
+
+    async def _read_stream(self, payload, on_delta):
+        parts = []
+        usage = {}
+        finish = None
+        async with self.client.stream("POST", "/v1/chat/completions", json=payload) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                event = line[5:].strip()
+                if event == "[DONE]":
+                    if finish is None:
+                        raise ValueError("vLLM stream ended without a finish reason")
+                    return {"output_text": "".join(parts), "finish_reason": finish,
+                            "input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens")}
+                chunk = json.loads(event)
+                if "error" in chunk:
+                    raise ValueError("vLLM reported a streaming error")
+                if chunk.get("usage"):
+                    usage = chunk["usage"]
+                for choice in chunk["choices"]:
+                    content = choice["delta"].get("content")
+                    if content:
+                        parts.append(content)
+                        await on_delta(content)
+                    if choice.get("finish_reason") is not None:
+                        finish = choice["finish_reason"]
+        raise ValueError("vLLM stream disconnected before completion")

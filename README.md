@@ -1,6 +1,8 @@
 # InferenceFlow
 
-**Experimental auditable asynchronous inference.** Submit batches, retrieve results and verify usage/settlement receipts.
+**Run your own inference cloud, with every token accounted for.**
+
+InferenceFlow serves chat completions and asynchronous inference batches through the same scheduler. For each completed request, an operator can verify the model, input and output token counts, and the recorded charge against its receipt. Start with the [local quickstart](#quickstart).
 
 Latest high-end follow-up: [H100 SXM smoke report](docs/validation/2026-10-27/h100-sxm-smoke-report.md). **10/10 real requests and receipts passed**, zero drift; larger stages were skipped by the time gate after cold startup. The pod is terminated. Posted RunPod GPU/disk cost **$0.67913**; displayed credit immediately after that run was **$7.46** (historical). This does not complete the sustained hardware comparison or demonstrate H100 savings.
 
@@ -262,6 +264,47 @@ stateDiagram-v2
 Targets are best effort. Unstarted work past target expires without capture. Running work can finish late, including after cancellation, and can be billed if its output is returned.
 
 ## API and SDK
+
+### Send a chat request and check its receipt
+
+After the quickstart, set `INFERENCEFLOW_API_KEY` to the key printed by the seed command. This Python 3.9+ example uses the standard library and the local mock worker. Set `INFERENCEFLOW_BASE_URL` to your deployment's API origin to use its workers instead.
+
+```python
+import json
+import os
+import uuid
+from urllib.request import Request, urlopen
+
+origin = os.getenv("INFERENCEFLOW_BASE_URL", "http://localhost:8080").rstrip("/")
+headers = {"Authorization": "Bearer " + os.environ["INFERENCEFLOW_API_KEY"]}
+
+def call(path, payload=None, key=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    request = Request(origin + path, data=data, headers=headers)
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    if key:
+        request.add_header("Idempotency-Key", key)
+    with urlopen(request, timeout=135) as response:
+        return json.load(response)
+
+model = call("/v1/models")["data"][0]["id"]
+key = str(uuid.uuid4())  # Reuse this key if retrying this same request.
+reply = call("/v1/chat/completions", {
+    "model": model,
+    "messages": [{"role": "user", "content": "What is a GPU worker?"}],
+    "max_tokens": 64,
+}, key)
+print(reply["choices"][0]["message"]["content"])
+
+job_id = reply["id"].removeprefix("chatcmpl-")
+receipt = call(f"/v1/jobs/{job_id}/receipts")["items"][0]["receipt"]
+assert reply["usage"]["prompt_tokens"] == receipt["usage"]["input_tokens"]
+assert reply["usage"]["completion_tokens"] == receipt["usage"]["output_tokens"]
+print(receipt)
+```
+
+Chat returns a complete response by default. Set `"stream": true` to receive server-sent events with text in `choices[0].delta.content`. A successful stream ends with a finish reason and `[DONE]`. Use the completion ID to retrieve the receipt and token counts for either response format. The API waits up to 120 seconds. If the client times out or a stream is interrupted, retry with the original payload and idempotency key and read the replacement response from the beginning.
 
 Customer calls use a Bearer API key. Submissions also require an Idempotency-Key header. Dashboard and worker authentication are separate.
 
