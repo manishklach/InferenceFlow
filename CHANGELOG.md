@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.0 — One-command GPU attachment
+
+Attach existing AWS EC2 and Runpod GPU workers to the same control plane. See the [release notes](docs/releases/v0.5.0.md).
+
 ## v0.4.0 — Self-hosted inference and streaming chat
 
 Added model discovery for chat clients, streaming chat completions on the existing scheduler, usage receipts for chat, and private tenant setup for operator-managed Runpod workers. See the [release notes and upgrade instructions](docs/releases/v0.4.0.md).

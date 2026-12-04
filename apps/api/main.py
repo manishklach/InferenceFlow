@@ -35,7 +35,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="InferenceFlow",
-    version="0.4.0",
+    version="0.5.0",
     lifespan=lifespan,
     description="Prepaid asynchronous inference. Local mode uses deterministic mock execution and test-only rates. Targets are best effort; completed running work may be billed after cancellation.",
 )
