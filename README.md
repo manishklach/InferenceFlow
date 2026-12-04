@@ -36,7 +36,7 @@ The [evidence-driven throughput controller](docs/performance/model-throughput-co
 
 [Hosted stage execution](docs/experiments/hosted-stage-driver.md) keeps the driver, telemetry, policy transitions and audits on GitHub. Provider read authority and independent cleanup credentials stay separate. GitHub protected environments require owner review. The owner has given standing financial approval while preserving a **$5 RunPod credit floor**, with fresh quote/balance/pending-cost checks, one pod at a time and an authenticated armed watchdog before each manual creation. The provider does not enforce that floor. Hard-deadline, provider-outage and all possible failure paths are not claimed live-proven.
 
-Licensed under [Apache License 2.0](LICENSE); model weights, images and dependencies retain their own licenses. [Three extraction customer hypotheses and interview guide](docs/research/auditable-extraction-discovery.md) remain research only. [Download v0.3.0 prerelease and release notes](https://github.com/manishklach/InferenceFlow/releases/tag/v0.3.0).
+Licensed under [Apache License 2.0](LICENSE); model weights, images and dependencies retain their own licenses. [Three extraction customer hypotheses and interview guide](docs/research/auditable-extraction-discovery.md) remain research only. [Download v0.4.0 prerelease and release notes](https://github.com/manishklach/InferenceFlow/releases/tag/v0.4.0).
 
 ## October 24 local backend validation (historical)
 
@@ -53,11 +53,11 @@ Private experimental real mode now has a separate `REVIEWED_GPU_EXPERIMENT_ENABL
 A prepaid asynchronous text-inference platform built with FastAPI, PostgreSQL, a durable scheduler, outbound GPU workers, vLLM, and Next.js.
 
 [![CI](https://github.com/manishklach/inferenceflow/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/manishklach/inferenceflow/actions/workflows/test.yml)
-![Release](https://img.shields.io/badge/release-v0.3.0--prerelease-blue)
+![Release](https://img.shields.io/badge/release-v0.4.0--prerelease-blue)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1)
 
-[Quickstart](#quickstart) · [Architecture](#architecture) · [API and SDK](#api-and-sdk) · [Testing](#testing-and-validation) · [GPU deployment](docs/gpu-deploy.md) · [Release notes](docs/releases/v0.3.0.md)
+[Quickstart](#quickstart) · [Architecture](#architecture) · [API and SDK](#api-and-sdk) · [Testing](#testing-and-validation) · [GPU deployment](docs/gpu-deploy.md) · [Release notes](docs/releases/v0.4.0.md)
 
 > **MVP prerelease:** mock execution, staging OIDC, live L4 baseline inference/accounting and independent provider teardown have passed validation. GPU reconnect/recovery, matched policy comparisons, 1,000-request completion, external payments and sustainable economics remain unvalidated. Limited measured performance is in the dated real-inference report; no pricing advantage or production-readiness claim is made.
 
@@ -390,19 +390,10 @@ Read [billing invariants and reconciliation](docs/billing.md) before enabling pa
 
 ## Configuration and real integrations
 
-### Attach an AWS EC2 GPU worker
+<a id="attach-an-aws-ec2-gpu-worker"></a>
+<a id="attach-existing-runpod-gpu-pods"></a>
 
-An existing NVIDIA GPU EC2 instance can serve the same queue as a Runpod worker. Configure the control plane and tenant using the private worker instructions below. On EC2, install the same repository revision and worker dependencies, start vLLM with the same pinned model and tokenizer, and point `CONTROL_PLANE_URL` and `WORKER_BOOTSTRAP_TOKEN` at that deployment. Use the vLLM settings in the Runpod example below, omitting its `RUNPOD_POD_ID` exports. After vLLM passes its health check, start the worker:
-
-```bash
-export WORKER_PROVIDER=aws
-unset WORKER_ID PROVIDER_INSTANCE_ID
-python -m apps.worker.main
-```
-
-The worker requests an IMDSv2 token and reads the EC2 instance identity document. Its default worker and receipt instance ID is `aws:<region>:<instance-id>`. Enable the instance metadata endpoint and make it reachable from the worker process. Each worker independently registers its available request slots; clients keep using the same tenant key and chat or batch URL. The EC2 integration attaches existing capacity and requires no AWS access keys. Manage instance startup, shutdown and charges in your AWS account. [AWS instance metadata documentation](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html)
-
-### Attach existing Runpod GPU Pods
+### Attach an existing AWS or Runpod GPU
 
 Use the same InferenceFlow revision on the API, scheduler and workers. On the control plane set `EXECUTION_MODE=vllm`, `SELF_HOSTED_WORKERS_ENABLED=true`, `MODEL_REPO=Qwen/Qwen3-4B` and `MODEL_REVISION=1cfa9a7208912126459214e8b04321603b3df60c`. Keep Stripe, automatic provisioning, public beta and reviewed experiment mode disabled for this private deployment. Configure a strong worker bootstrap token and expose the control plane over authenticated HTTPS for remote workers. Restart the API and scheduler with these settings. The control plane needs access to the pinned tokenizer.
 
@@ -413,26 +404,17 @@ docker compose exec api python -m packages.common.cli private-tenant \
   --tenant-name first-client --reference initial --micro-usd 10000000
 ```
 
-On each operator-managed GPU Pod, use the same model settings and a GPU environment with vLLM installed. Install the repository's worker dependencies in a separate Python environment. Run the following from the checkout with that worker environment active. Supply `CONTROL_PLANE_URL` and `WORKER_BOOTSTRAP_TOKEN` through the Pod's environment. Each Pod connects outbound to the API.
+**Prepare the GPU host once.** Use a Linux NVIDIA GPU host with enough VRAM for Qwen3-4B, its GPU driver, Bash 4.3+, curl, and a compatible vLLM installation (the project tested v0.8.5). From the same repository revision as the API, install the worker with `python -m pip install -e .` in a Python 3.11+ virtual environment. Keep the GPU environment's `vllm` executable on PATH. Port 8000 on loopback must be free. Supply `CONTROL_PLANE_URL` (the API's HTTPS origin) and `WORKER_BOOTSTRAP_TOKEN` through the host's secret environment. The host needs model cache access or outbound access to fetch the pinned weights.
 
-```bash
-export EXECUTION_MODE=vllm ENVIRONMENT=staging
-export MODEL_REPO=Qwen/Qwen3-4B MODEL_REVISION=1cfa9a7208912126459214e8b04321603b3df60c
-export WORKER_ID="runpod-${RUNPOD_POD_ID:?}" PROVIDER_INSTANCE_ID="$RUNPOD_POD_ID"
-export WORKER_CAPACITY=4 VLLM_URL=http://127.0.0.1:8000
-export VLLM_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
-export SERVED_MODEL_NAME="$(python -m packages.common.identity)"
-```
+**Attach from the checkout.** Run the command for that host:
 
-In this environment, start the Pod's vLLM executable with the following arguments. Keep it running alongside the worker process, passing the same generated API key to both.
+| Existing host | Command | Worker identity |
+| --- | --- | --- |
+| AWS EC2 GPU | `bash scripts/attach-gpu.sh aws` | Read from the instance-local IMDSv2 endpoint, which must be enabled and reachable |
+| Runpod GPU Pod | `bash scripts/attach-gpu.sh runpod` | Derived from the Pod's injected `RUNPOD_POD_ID` |
 
-```bash
-vllm serve "$MODEL_REPO" --host 127.0.0.1 --port 8000 --api-key "$VLLM_API_KEY" \
-  --revision "$MODEL_REVISION" --tokenizer-revision "$MODEL_REVISION" \
-  --served-model-name "$SERVED_MODEL_NAME" --max-model-len 10240 --max-num-seqs 4
-```
+The launcher checks API readiness over HTTPS, starts a loopback-only vLLM server, and runs the worker's model-identity and generation checks before registration. It stays in the foreground supervising both processes. Point the [chat example](#send-a-chat-request-and-check-its-receipt) at the API to check output and its receipt. Ctrl-C stops the local worker and engine. The host remains allocated until you stop or terminate it through your provider.
 
-Once the engine is healthy, run `python -m apps.worker.main` in the worker environment. It checks the model identity and runs a generation canary before registering. Repeat on a second Pod to make both workers available behind the same chat URL. Clients authenticate with an InferenceFlow tenant key. The worker only needs the bootstrap credential and its local engine key.
 
 Copy [.env.example](.env.example); keep .env out of Git.
 

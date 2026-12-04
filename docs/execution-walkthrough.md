@@ -5,7 +5,7 @@
 1. Follow the [Compose quickstart](../README.md#quickstart) to start PostgreSQL, migrate the schema, start the API and worker, and seed a local tenant. Keep the issued key on your application backend.
 2. Run the [Python chat example](../README.md#send-a-chat-request-and-check-its-receipt). It discovers the model, sends one message and prints the assistant response. Save the idempotency key before sending if your application may retry.
 3. Inspect the receipt printed by the example. Its input and output token counts should match the chat response. To stream, send the same request shape with `stream` set to `true` and read the SSE content deltas until `[DONE]`. Use a fresh idempotency key when changing the request.
-4. To use your own capacity, follow [Attach existing Runpod GPU Pods](../README.md#attach-existing-runpod-gpu-pods), issue a private tenant key, and point the example at your control plane with `INFERENCEFLOW_BASE_URL`. The receipt identifies the model and settlement for the request.
+4. To use your own capacity, run `bash scripts/attach-gpu.sh aws` on an existing EC2 GPU or `bash scripts/attach-gpu.sh runpod` on an existing Pod after the [one-time host and control-plane setup](../README.md#attach-an-existing-aws-or-runpod-gpu), issue a private tenant key, and point the example at your control plane with `INFERENCEFLOW_BASE_URL`. The receipt identifies the model and settlement for the request.
 
 ## Recorded batch walkthrough
 
