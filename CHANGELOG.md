@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.0 — Price-aware scheduling across AWS and Runpod
+
+The scheduler can place work on attached GPU workers by recorded hourly price and available slots. See the [release notes](docs/releases/v0.7.0.md) for configuration and local failover results.
+
 ## v0.6.0 — Operator-signed receipts
 
 Added opt-in Ed25519 receipt signing, operator key rotation, and offline signature verification in the Python SDK. See the [release notes](docs/releases/v0.6.0.md).

@@ -4,7 +4,7 @@
 
 InferenceFlow serves chat completions and asynchronous inference batches through the same scheduler. For each completed request, an operator can verify the model, input and output token counts, and the recorded charge against its receipt. Start with the [local quickstart](#quickstart).
 
-**v0.6.0** adds [operator-signed receipts, key rotation and Python SDK verification](docs/auditable-execution-receipts.md#sign-rotate-and-verify-operator-receipts). See the [release notes](docs/releases/v0.6.0.md) for upgrade instructions.
+**v0.7.0** adds [price-aware scheduling across AWS and Runpod](docs/execution-walkthrough.md#place-work-across-aws-and-runpod-by-price). See the [release notes](docs/releases/v0.7.0.md) for setup and local failover results.
 
 Latest high-end follow-up: [H100 SXM smoke report](docs/validation/2026-10-27/h100-sxm-smoke-report.md). **10/10 real requests and receipts passed**, zero drift; larger stages were skipped by the time gate after cold startup. The pod is terminated. Posted RunPod GPU/disk cost **$0.67913**; displayed credit immediately after that run was **$7.46** (historical). This does not complete the sustained hardware comparison or demonstrate H100 savings.
 
@@ -36,7 +36,7 @@ The [evidence-driven throughput controller](docs/performance/model-throughput-co
 
 [Hosted stage execution](docs/experiments/hosted-stage-driver.md) keeps the driver, telemetry, policy transitions and audits on GitHub. Provider read authority and independent cleanup credentials stay separate. GitHub protected environments require owner review. The owner has given standing financial approval while preserving a **$5 RunPod credit floor**, with fresh quote/balance/pending-cost checks, one pod at a time and an authenticated armed watchdog before each manual creation. The provider does not enforce that floor. Hard-deadline, provider-outage and all possible failure paths are not claimed live-proven.
 
-Licensed under [Apache License 2.0](LICENSE); model weights, images and dependencies retain their own licenses. [Three extraction customer hypotheses and interview guide](docs/research/auditable-extraction-discovery.md) remain research only. [Download v0.6.0 prerelease and release notes](https://github.com/manishklach/InferenceFlow/releases/tag/v0.6.0).
+Licensed under [Apache License 2.0](LICENSE); model weights, images and dependencies retain their own licenses. [Three extraction customer hypotheses and interview guide](docs/research/auditable-extraction-discovery.md) remain research only. [Download v0.7.0 prerelease and release notes](https://github.com/manishklach/InferenceFlow/releases/tag/v0.7.0).
 
 ## October 24 local backend validation (historical)
 
@@ -53,11 +53,11 @@ Private experimental real mode now has a separate `REVIEWED_GPU_EXPERIMENT_ENABL
 A prepaid asynchronous text-inference platform built with FastAPI, PostgreSQL, a durable scheduler, outbound GPU workers, vLLM, and Next.js.
 
 [![CI](https://github.com/manishklach/inferenceflow/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/manishklach/inferenceflow/actions/workflows/test.yml)
-![Release](https://img.shields.io/badge/release-v0.6.0--prerelease-blue)
+![Release](https://img.shields.io/badge/release-v0.7.0--prerelease-blue)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1)
 
-[Quickstart](#quickstart) · [Architecture](#architecture) · [API and SDK](#api-and-sdk) · [Testing](#testing-and-validation) · [GPU deployment](docs/gpu-deploy.md) · [Release notes](docs/releases/v0.6.0.md)
+[Quickstart](#quickstart) · [Architecture](#architecture) · [API and SDK](#api-and-sdk) · [Testing](#testing-and-validation) · [GPU deployment](docs/gpu-deploy.md) · [Release notes](docs/releases/v0.7.0.md)
 
 > **MVP prerelease:** mock execution, staging OIDC, live L4 baseline inference/accounting and independent provider teardown have passed validation. GPU reconnect/recovery, matched policy comparisons, 1,000-request completion, external payments and sustainable economics remain unvalidated. Limited measured performance is in the dated real-inference report; no pricing advantage or production-readiness claim is made.
 
