@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     otel_exporter_otlp_endpoint: str = ""
     public_beta_enabled: bool = False
     reviewed_gpu_experiment_enabled: bool = False
+    self_hosted_workers_enabled: bool = False
 
     def validate_runtime(self):
         if any(not key or ":" in key for key in self.encryption_keys):
@@ -90,9 +91,9 @@ class Settings(BaseSettings):
         if self.execution_mode != "mock" and (
             len(self.model_revision) != 40
             or any(ch not in "0123456789abcdef" for ch in self.model_revision)
-            or not (self.public_beta_enabled or self.reviewed_gpu_experiment_enabled)
+            or not (self.public_beta_enabled or self.reviewed_gpu_experiment_enabled or self.self_hosted_workers_enabled)
         ):
-            raise ValueError("Real mode requires exact model SHA and reviewed private experiment or beta gate")
+            raise ValueError("Real mode requires an exact model SHA and explicit worker deployment mode")
         if self.stripe_enabled and not self.stripe_secret_key.startswith("sk_test_"):
             raise ValueError("Only Stripe test credentials accepted")
 

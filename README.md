@@ -1,6 +1,8 @@
 # InferenceFlow
 
-**Experimental auditable asynchronous inference.** Submit batches, retrieve results and verify usage/settlement receipts.
+**Run your own inference cloud, with every token accounted for.**
+
+InferenceFlow serves chat completions and asynchronous inference batches through the same scheduler. For each completed request, an operator can verify the model, input and output token counts, and the recorded charge against its receipt. Start with the [local quickstart](#quickstart).
 
 Latest high-end follow-up: [H100 SXM smoke report](docs/validation/2026-10-27/h100-sxm-smoke-report.md). **10/10 real requests and receipts passed**, zero drift; larger stages were skipped by the time gate after cold startup. The pod is terminated. Posted RunPod GPU/disk cost **$0.67913**; displayed credit immediately after that run was **$7.46** (historical). This does not complete the sustained hardware comparison or demonstrate H100 savings.
 
@@ -263,6 +265,47 @@ Targets are best effort. Unstarted work past target expires without capture. Run
 
 ## API and SDK
 
+### Send a chat request and check its receipt
+
+After the quickstart, set `INFERENCEFLOW_API_KEY` to the key printed by the seed command. This Python 3.9+ example uses the standard library and the local mock worker. Set `INFERENCEFLOW_BASE_URL` to your deployment's API origin to use its workers instead.
+
+```python
+import json
+import os
+import uuid
+from urllib.request import Request, urlopen
+
+origin = os.getenv("INFERENCEFLOW_BASE_URL", "http://localhost:8080").rstrip("/")
+headers = {"Authorization": "Bearer " + os.environ["INFERENCEFLOW_API_KEY"]}
+
+def call(path, payload=None, key=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    request = Request(origin + path, data=data, headers=headers)
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    if key:
+        request.add_header("Idempotency-Key", key)
+    with urlopen(request, timeout=135) as response:
+        return json.load(response)
+
+model = call("/v1/models")["data"][0]["id"]
+key = str(uuid.uuid4())  # Reuse this key if retrying this same request.
+reply = call("/v1/chat/completions", {
+    "model": model,
+    "messages": [{"role": "user", "content": "What is a GPU worker?"}],
+    "max_tokens": 64,
+}, key)
+print(reply["choices"][0]["message"]["content"])
+
+job_id = reply["id"].removeprefix("chatcmpl-")
+receipt = call(f"/v1/jobs/{job_id}/receipts")["items"][0]["receipt"]
+assert reply["usage"]["prompt_tokens"] == receipt["usage"]["input_tokens"]
+assert reply["usage"]["completion_tokens"] == receipt["usage"]["output_tokens"]
+print(receipt)
+```
+
+Chat returns a complete response by default. Set `"stream": true` to receive server-sent events with text in `choices[0].delta.content`. A successful stream ends with a finish reason and `[DONE]`. Use the completion ID to retrieve the receipt and token counts for either response format. The API waits up to 120 seconds. If the client times out or a stream is interrupted, retry with the original payload and idempotency key and read the replacement response from the beginning.
+
 Customer calls use a Bearer API key. Submissions also require an Idempotency-Key header. Dashboard and worker authentication are separate.
 
 | Method | Endpoint | Purpose |
@@ -344,6 +387,38 @@ Missing/inconsistent usage enters billing_pending, holds its reservation, and re
 Read [billing invariants and reconciliation](docs/billing.md) before enabling payments.
 
 ## Configuration and real integrations
+
+### Attach existing Runpod GPU Pods
+
+Use the same InferenceFlow revision on the API, scheduler and workers. On the control plane set `EXECUTION_MODE=vllm`, `SELF_HOSTED_WORKERS_ENABLED=true`, `MODEL_REPO=Qwen/Qwen3-4B` and `MODEL_REVISION=1cfa9a7208912126459214e8b04321603b3df60c`. Keep Stripe, automatic provisioning, public beta and reviewed experiment mode disabled for this private deployment. Configure a strong worker bootstrap token and expose the control plane over authenticated HTTPS for remote workers. Restart the API and scheduler with these settings. The control plane needs access to the pinned tokenizer.
+
+On the control plane, create a private API tenant with an initial internal allowance. The command prints the tenant key once. Reusing the tenant name and funding reference issues a new key without adding the allowance a second time.
+
+```bash
+docker compose exec api python -m packages.common.cli private-tenant \
+  --tenant-name first-client --reference initial --micro-usd 10000000
+```
+
+On each operator-managed GPU Pod, use the same model settings and a GPU environment with vLLM installed. Install the repository's worker dependencies in a separate Python environment. Run the following from the checkout with that worker environment active. Supply `CONTROL_PLANE_URL` and `WORKER_BOOTSTRAP_TOKEN` through the Pod's environment. Each Pod connects outbound to the API.
+
+```bash
+export EXECUTION_MODE=vllm ENVIRONMENT=staging
+export MODEL_REPO=Qwen/Qwen3-4B MODEL_REVISION=1cfa9a7208912126459214e8b04321603b3df60c
+export WORKER_ID="runpod-${RUNPOD_POD_ID:?}" PROVIDER_INSTANCE_ID="$RUNPOD_POD_ID"
+export WORKER_CAPACITY=4 VLLM_URL=http://127.0.0.1:8000
+export VLLM_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export SERVED_MODEL_NAME="$(python -m packages.common.identity)"
+```
+
+In this environment, start the Pod's vLLM executable with the following arguments. Keep it running alongside the worker process, passing the same generated API key to both.
+
+```bash
+vllm serve "$MODEL_REPO" --host 127.0.0.1 --port 8000 --api-key "$VLLM_API_KEY" \
+  --revision "$MODEL_REVISION" --tokenizer-revision "$MODEL_REVISION" \
+  --served-model-name "$SERVED_MODEL_NAME" --max-model-len 10240 --max-num-seqs 4
+```
+
+Once the engine is healthy, run `python -m apps.worker.main` in the worker environment. It checks the model identity and runs a generation canary before registering. Repeat on a second Pod to make both workers available behind the same chat URL. Clients authenticate with an InferenceFlow tenant key. The worker only needs the bootstrap credential and its local engine key.
 
 Copy [.env.example](.env.example); keep .env out of Git.
 

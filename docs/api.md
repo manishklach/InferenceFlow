@@ -6,6 +6,7 @@ Interactive schemas: `/docs`; machine-readable `/openapi.json`. Requests/respons
 | Method | Path | Purpose |
 |---|---|---|
 | GET | /v1/models | Exact revision, tokenizer, rates and mode |
+| POST | /v1/chat/completions | Generate one assistant reply as JSON or stream text deltas with `stream: true`. Reuse the same Idempotency-Key when retrying. |
 | POST | /v1/jobs | Accept 1–100 requests, requires Idempotency-Key, returns 202 |
 | GET | /v1/jobs | Tenant job history, offset cursor and limit |
 | GET | /v1/jobs/{id} | Status, counts, timing, usage and money |

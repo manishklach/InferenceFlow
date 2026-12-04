@@ -80,7 +80,21 @@ async def main():
             try:
                 if item["identity"] != model_identity():
                     raise ValueError("Control plane assigned an incompatible model identity")
-                payload = await engine.execute(item)
+                if item.get("stream"):
+                    fragments = []
+                    last_post = None
+
+                    async def publish(delta):
+                        nonlocal last_post
+                        fragments.append(delta)
+                        if last_post is None or time.monotonic() - last_post >= 0.1:
+                            await control_post(client, "/internal/workers/requests/" + item["id"] + "/preview",
+                                               json={"epoch": item["epoch"], "content": "".join(fragments)})
+                            last_post = time.monotonic()
+
+                    payload = await engine.execute(item, publish)
+                else:
+                    payload = await engine.execute(item)
             except httpx.HTTPStatusError as exc:
                 payload = {
                     "error": "transient"
