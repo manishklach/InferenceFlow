@@ -4,6 +4,8 @@
 
 InferenceFlow serves chat completions and asynchronous inference batches through the same scheduler. For each completed request, an operator can verify the model, input and output token counts, and the recorded charge against its receipt. Start with the [local quickstart](#quickstart).
 
+**v0.4.0** adds streaming chat and private tenants for operator-managed Runpod workers. Follow the [chat and receipts walkthrough](docs/execution-walkthrough.md#run-chat-and-check-its-receipt) or [attach your own GPU Pods](#attach-existing-runpod-gpu-pods). The [release notes](docs/releases/v0.4.0.md) describe the upgrade and verification scope.
+
 Latest high-end follow-up: [H100 SXM smoke report](docs/validation/2026-10-27/h100-sxm-smoke-report.md). **10/10 real requests and receipts passed**, zero drift; larger stages were skipped by the time gate after cold startup. The pod is terminated. Posted RunPod GPU/disk cost **$0.67913**; displayed credit immediately after that run was **$7.46** (historical). This does not complete the sustained hardware comparison or demonstrate H100 savings.
 
 Latest complete multi-stage GPU validation: [complete hosted A40 report](docs/validation/2026-10-27/a40-hosted-1010-report.md) and [aggregate measurements](docs/validation/2026-10-27/a40-hosted-1010-metrics.json). **1,010/1,010 real requests succeeded**, including a controlled worker interruption, with **1,010 verified receipts, 1,010 unique usage/capture records and zero wallet drift**. The independent watchdog terminated the pod; no paid resources remain. Displayed credit after that A40 run: **$7.94** (historical).

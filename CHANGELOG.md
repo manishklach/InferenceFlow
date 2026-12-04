@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.0 — Self-hosted inference and streaming chat
+
+Added model discovery for chat clients, streaming chat completions on the existing scheduler, usage receipts for chat, and private tenant setup for operator-managed Runpod workers. See the [release notes and upgrade instructions](docs/releases/v0.4.0.md).
+
 ## Unreleased — First GPU experiment preparation
 
 Adds real-mode HTTP overlap counters and optional redacted traces, configurable worker hard capacity, fresh protected/operator Prometheus observations, four-slot capacity-planner sizing, optional read-only Vast.ai/Lambda discovery and complete-quote comparison, and disabled-by-default experiment interruption supervision. Prepares verified-policy baseline/adaptive runs, read-only per-request timing/billing audits and an offline matched comparison. No wallet settlement/rate changes, paid resources, new active provider, automatic failover or real GPU results.

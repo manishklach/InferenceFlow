@@ -1,5 +1,14 @@
 # InferenceFlow: integration and execution walkthrough
 
+## Run chat and check its receipt
+
+1. Follow the [Compose quickstart](../README.md#quickstart) to start PostgreSQL, migrate the schema, start the API and worker, and seed a local tenant. Keep the issued key on your application backend.
+2. Run the [Python chat example](../README.md#send-a-chat-request-and-check-its-receipt). It discovers the model, sends one message and prints the assistant response. Save the idempotency key before sending if your application may retry.
+3. Inspect the receipt printed by the example. Its input and output token counts should match the chat response. To stream, send the same request shape with `stream` set to `true` and read the SSE content deltas until `[DONE]`. Use a fresh idempotency key when changing the request.
+4. To use your own capacity, follow [Attach existing Runpod GPU Pods](../README.md#attach-existing-runpod-gpu-pods), issue a private tenant key, and point the example at your control plane with `INFERENCEFLOW_BASE_URL`. The receipt identifies the model and settlement for the request.
+
+## Recorded batch walkthrough
+
 This is a recording of the working platform using **real HTTP requests, PostgreSQL, scheduler and worker processes, and synthetic mock inference**. It covers sign-in, prepaid admission, queueing, execution, result retrieval, metering, settlement, SDK integration, idempotency and cancellation.
 
 The recorded run used $10 of seeded development credit, not a payment. No GPU was rented, no Stripe call was made, and no real model output is claimed. A deliberate ten-second mock delay makes the running state visible; it is not a performance measurement. Published assets contain synthetic data, truncated key prefixes and public job metadata. Full credentials and private runtime configuration are excluded; the demo SDK key was revoked on shutdown.
