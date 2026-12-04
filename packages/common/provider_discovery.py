@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import quote
 import httpx
 
-from packages.common.providers import GpuSpec, NotConfigured, RunpodProvider
+from packages.common.providers import AttachedWorkerProvider, GpuSpec, NotConfigured, RunpodProvider
 
 
 class ProviderReadError(RuntimeError):
@@ -271,12 +271,16 @@ def capability_discovery():
                            "provisioning_enabled": settings().provisioning_enabled,
                            "discovery": "catalog_quote_requires_operator_confirmation"},
                           {"provider": "vast", "active": False, "adapter": "read_only"},
+                          {"provider": "aws", "active": True, "adapter": "attached_ec2_worker",
+                           "provisioning_enabled": False, "discovery": "instance_local_imdsv2"},
                           {"provider": "lambda", "active": False, "adapter": "read_only"}]}
 
 
 def active_provider(name="runpod"):
+    if name == "aws":
+        return AttachedWorkerProvider()
     if name != "runpod":
-        raise NotConfigured("Only Runpod is active; optional providers cannot be selected for execution")
+        raise NotConfigured("Available execution providers are Runpod and attached AWS EC2 workers")
     return RunpodProvider()
 
 

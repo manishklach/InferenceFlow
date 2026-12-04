@@ -3,6 +3,7 @@ import os
 import time
 import httpx
 from apps.worker.engines import MockInferenceEngine, VllmInferenceEngine
+from apps.worker.ec2 import ec2_identity
 from packages.common.config import settings
 from packages.common.identity import model_identity
 
@@ -52,6 +53,12 @@ async def main():
     engine = MockInferenceEngine() if cfg.execution_mode == "mock" else VllmInferenceEngine()
     if not await engine.ready():
         raise RuntimeError("Inference engine readiness canary failed")
+    instance_id = os.getenv("PROVIDER_INSTANCE_ID")
+    worker_id = os.getenv("WORKER_ID", "local-worker")
+    if os.getenv("WORKER_PROVIDER") == "aws":
+        async with httpx.AsyncClient(base_url="http://169.254.169.254", timeout=3, trust_env=False) as metadata:
+            instance_id = await ec2_identity(metadata)
+        worker_id = os.getenv("WORKER_ID") or instance_id
     async with httpx.AsyncClient(
         base_url=os.getenv("CONTROL_PLANE_URL", "http://localhost:8080"), timeout=30, trust_env=False
     ) as client:
@@ -59,13 +66,13 @@ async def main():
             "/internal/workers/register",
             headers={"Authorization": "Bearer " + cfg.worker_bootstrap_token},
             json={
-                "id": os.getenv("WORKER_ID", "local-worker"),
+                "id": worker_id,
                 "model": "qwen3-4b",
                 "capacity": cfg.worker_capacity,
                 # Operator records actual engine load time from startup logs; canary time is not model load time.
                 "model_loading_seconds": float(os.getenv("WORKER_MODEL_LOADING_SECONDS", "0")),
                 **model_identity(),
-                "provider_instance_id": os.getenv("PROVIDER_INSTANCE_ID"),
+                "provider_instance_id": instance_id,
             },
         )
         r.raise_for_status()

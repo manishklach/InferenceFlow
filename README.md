@@ -390,6 +390,18 @@ Read [billing invariants and reconciliation](docs/billing.md) before enabling pa
 
 ## Configuration and real integrations
 
+### Attach an AWS EC2 GPU worker
+
+An existing NVIDIA GPU EC2 instance can serve the same queue as a Runpod worker. Configure the control plane and tenant using the private worker instructions below. On EC2, install the same repository revision and worker dependencies, start vLLM with the same pinned model and tokenizer, and point `CONTROL_PLANE_URL` and `WORKER_BOOTSTRAP_TOKEN` at that deployment. Use the vLLM settings in the Runpod example below, omitting its `RUNPOD_POD_ID` exports. After vLLM passes its health check, start the worker:
+
+```bash
+export WORKER_PROVIDER=aws
+unset WORKER_ID PROVIDER_INSTANCE_ID
+python -m apps.worker.main
+```
+
+The worker requests an IMDSv2 token and reads the EC2 instance identity document. Its default worker and receipt instance ID is `aws:<region>:<instance-id>`. Enable the instance metadata endpoint and make it reachable from the worker process. Each worker independently registers its available request slots; clients keep using the same tenant key and chat or batch URL. The EC2 integration attaches existing capacity and requires no AWS access keys. Manage instance startup, shutdown and charges in your AWS account. [AWS instance metadata documentation](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html)
+
 ### Attach existing Runpod GPU Pods
 
 Use the same InferenceFlow revision on the API, scheduler and workers. On the control plane set `EXECUTION_MODE=vllm`, `SELF_HOSTED_WORKERS_ENABLED=true`, `MODEL_REPO=Qwen/Qwen3-4B` and `MODEL_REVISION=1cfa9a7208912126459214e8b04321603b3df60c`. Keep Stripe, automatic provisioning, public beta and reviewed experiment mode disabled for this private deployment. Configure a strong worker bootstrap token and expose the control plane over authenticated HTTPS for remote workers. Restart the API and scheduler with these settings. The control plane needs access to the pinned tokenizer.
