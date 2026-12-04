@@ -8,7 +8,8 @@ from packages.common.service import account, new_key, lock_wallet, post, reconci
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["seed", "reconcile", "purge", "reconcile-request", "rotate-encryption", "scheduling-report", "gpu-invoice", "gpu-attach", "gpu-record-stop"])
+    parser.add_argument("command", choices=["seed", "private-tenant", "reconcile", "purge", "reconcile-request", "rotate-encryption", "scheduling-report", "gpu-invoice", "gpu-attach", "gpu-record-stop"])
+    parser.add_argument("--tenant-name", help="Operator-defined name for a private API tenant")
     parser.add_argument("--email", default="developer@example.local")
     parser.add_argument("--micro-usd", type=int, default=10000000)
     parser.add_argument("--reference", default="initial")
@@ -65,15 +66,21 @@ def main():
             instance.terminated, instance.terminated_at = True, stopped
             s.add(Audit(kind="manual_gpu_stop_recorded", reference=args.instance_id + ":" + args.reference))
             print(json.dumps({"recorded": True, "provider_contacted": False}))
-        elif args.command == "seed":
-            if settings().environment != "development":
-                raise SystemExit("Development only")
-            t = account(s, "dev:" + args.email)
+        elif args.command in {"seed", "private-tenant"}:
+            if args.command == "private-tenant":
+                if not settings().self_hosted_workers_enabled or not args.tenant_name:
+                    raise SystemExit("Private workers mode and --tenant-name required")
+                subject = "private:" + args.tenant_name
+            else:
+                if settings().environment != "development":
+                    raise SystemExit("Development only")
+                subject = "dev:" + args.email
+            t = account(s, subject)
             w = lock_wallet(s, t.id)
             if args.micro_usd < 0:
                 raise SystemExit("Positive credits required")
             post(s, w, "seed:" + t.id + ":" + args.reference, "topup", args.micro_usd, 0)
-            print(json.dumps({"tenant_id": t.id, **new_key(s, t.id, "CLI seed")}))
+            issued = {"tenant_id": t.id, **new_key(s, t.id, "CLI " + args.command)}
         elif args.command == "rotate-encryption":
             from sqlalchemy import select
             from packages.common.db import Work, Tenant
@@ -82,11 +89,11 @@ def main():
             if not settings().encryption_active_key:
                 raise SystemExit("Configure an active versioned encryption key first")
             changed = 0
-            for model, fields in [(Work, ["payload", "output"]), (Tenant, ["webhook_secret"])]:
+            for model, fields in [(Work, ["payload", "output", "stream_preview"]), (Tenant, ["webhook_secret"])]:
                 for row in s.scalars(select(model).with_for_update()):
                     for field in fields:
                         value = getattr(row, field)
-                        if value is not None:
+                        if value:
                             setattr(row, field, encrypt(decrypt(value)))
                             changed += 1
             print(json.dumps({"reencrypted_fields": changed}))
@@ -108,6 +115,8 @@ def main():
             )
         else:
             purge(s)
+    if args.command in {"seed", "private-tenant"}:
+        print(json.dumps(issued))
 
 
 if __name__ == "__main__":

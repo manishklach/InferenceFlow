@@ -388,6 +388,38 @@ Read [billing invariants and reconciliation](docs/billing.md) before enabling pa
 
 ## Configuration and real integrations
 
+### Attach existing Runpod GPU Pods
+
+Use the same InferenceFlow revision on the API, scheduler and workers. On the control plane set `EXECUTION_MODE=vllm`, `SELF_HOSTED_WORKERS_ENABLED=true`, `MODEL_REPO=Qwen/Qwen3-4B` and `MODEL_REVISION=1cfa9a7208912126459214e8b04321603b3df60c`. Keep Stripe, automatic provisioning, public beta and reviewed experiment mode disabled for this private deployment. Configure a strong worker bootstrap token and expose the control plane over authenticated HTTPS for remote workers. Restart the API and scheduler with these settings. The control plane needs access to the pinned tokenizer.
+
+On the control plane, create a private API tenant with an initial internal allowance. The command prints the tenant key once. Reusing the tenant name and funding reference issues a new key without adding the allowance a second time.
+
+```bash
+docker compose exec api python -m packages.common.cli private-tenant \
+  --tenant-name first-client --reference initial --micro-usd 10000000
+```
+
+On each operator-managed GPU Pod, use the same model settings and a GPU environment with vLLM installed. Install the repository's worker dependencies in a separate Python environment. Run the following from the checkout with that worker environment active. Supply `CONTROL_PLANE_URL` and `WORKER_BOOTSTRAP_TOKEN` through the Pod's environment. Each Pod connects outbound to the API.
+
+```bash
+export EXECUTION_MODE=vllm ENVIRONMENT=staging
+export MODEL_REPO=Qwen/Qwen3-4B MODEL_REVISION=1cfa9a7208912126459214e8b04321603b3df60c
+export WORKER_ID="runpod-${RUNPOD_POD_ID:?}" PROVIDER_INSTANCE_ID="$RUNPOD_POD_ID"
+export WORKER_CAPACITY=4 VLLM_URL=http://127.0.0.1:8000
+export VLLM_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export SERVED_MODEL_NAME="$(python -m packages.common.identity)"
+```
+
+In this environment, start the Pod's vLLM executable with the following arguments. Keep it running alongside the worker process, passing the same generated API key to both.
+
+```bash
+vllm serve "$MODEL_REPO" --host 127.0.0.1 --port 8000 --api-key "$VLLM_API_KEY" \
+  --revision "$MODEL_REVISION" --tokenizer-revision "$MODEL_REVISION" \
+  --served-model-name "$SERVED_MODEL_NAME" --max-model-len 10240 --max-num-seqs 4
+```
+
+Once the engine is healthy, run `python -m apps.worker.main` in the worker environment. It checks the model identity and runs a generation canary before registering. Repeat on a second Pod to make both workers available behind the same chat URL. Clients authenticate with an InferenceFlow tenant key. The worker only needs the bootstrap credential and its local engine key.
+
 Copy [.env.example](.env.example); keep .env out of Git.
 
 | Setting | Purpose / safe default |
