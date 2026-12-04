@@ -395,6 +395,8 @@ Read [billing invariants and reconciliation](docs/billing.md) before enabling pa
 
 ### Attach an existing AWS or Runpod GPU
 
+Once both workers are attached, [enable price-aware placement](docs/execution-walkthrough.md#place-work-across-aws-and-runpod-by-price) to fill available slots in order of recorded hourly price and recover eligible work on the surviving provider.
+
 Use the same InferenceFlow revision on the API, scheduler and workers. On the control plane set `EXECUTION_MODE=vllm`, `SELF_HOSTED_WORKERS_ENABLED=true`, `MODEL_REPO=Qwen/Qwen3-4B` and `MODEL_REVISION=1cfa9a7208912126459214e8b04321603b3df60c`. Keep Stripe, automatic provisioning, public beta and reviewed experiment mode disabled for this private deployment. Configure a strong worker bootstrap token and expose the control plane over authenticated HTTPS for remote workers. Restart the API and scheduler with these settings. The control plane needs access to the pinned tokenizer.
 
 On the control plane, create a private API tenant with an initial internal allowance. The command prints the tenant key once. Reusing the tenant name and funding reference issues a new key without adding the allowance a second time.

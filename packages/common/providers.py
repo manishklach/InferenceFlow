@@ -182,7 +182,8 @@ def watchdog(provider):
     with Session.begin() as s:
         s.execute(text("SELECT pg_advisory_xact_lock(1081843)"))
         history = list(s.scalars(select(Instance)))
-        tracked = {i.id: i for i in history if not i.terminated}
+        # The Runpod inventory cannot establish the lifecycle of operator-attached hosts.
+        tracked = {i.id: i for i in history if not i.terminated and not i.source.startswith("manual:")}
         intents = {"inferenceflow-" + i.source: i for i in tracked.values() if i.id.startswith("intent_")}
         cfg = settings()
         stamp = now()

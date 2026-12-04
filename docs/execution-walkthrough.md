@@ -7,6 +7,26 @@
 3. Inspect the receipt printed by the example. Its input and output token counts should match the chat response. To stream, send the same request shape with `stream` set to `true` and read the SSE content deltas until `[DONE]`. Use a fresh idempotency key when changing the request.
 4. To use your own capacity, run `bash scripts/attach-gpu.sh aws` on an existing EC2 GPU or `bash scripts/attach-gpu.sh runpod` on an existing Pod after the [one-time host and control-plane setup](../README.md#attach-an-existing-aws-or-runpod-gpu), issue a private tenant key, and point the example at your control plane with `INFERENCEFLOW_BASE_URL`. The receipt identifies the model and settlement for the request.
 
+## Place work across AWS and Runpod by price
+
+1. [Attach both workers](../README.md#attach-an-existing-aws-or-runpod-gpu) to the same control plane with matching model identities.
+2. On the control plane, record each instance's actual start time, GPU type and operator-confirmed hourly rate. Use the exact provider instance ID from registration: `aws:<region>:<instance-id>` for EC2 and the bare Pod ID for Runpod. This command writes local accounting metadata once per instance. For example, with the variables set to your actual values:
+
+   ```bash
+   docker compose exec api python -m packages.common.cli gpu-attach \
+     --provider aws --instance-id "$AWS_WORKER_INSTANCE" --gpu-type "$AWS_GPU" \
+     --hourly-micro-usd "$AWS_HOURLY_MICRO_USD" --started-at "$AWS_START_UTC"
+   docker compose exec api python -m packages.common.cli gpu-attach \
+     --provider runpod --instance-id "$RUNPOD_POD_ID" --gpu-type "$RUNPOD_GPU" \
+     --hourly-micro-usd "$RUNPOD_HOURLY_MICRO_USD" --started-at "$RUNPOD_START_UTC"
+   ```
+
+   Rates are USD per instance-hour, in millionths of a dollar. For example, `750000` means $0.75/hour. Supply timezone-aware ISO timestamps. Placement uses these recorded rates; it does not fetch spot prices or estimate cost per token.
+3. Set `PRICE_AWARE_DISPATCH_ENABLED=true` in the control plane's `.env` and run `docker compose up -d --force-recreate --no-deps scheduler`. Submit chat or batch requests through the usual API. The scheduler fills the lowest-priced eligible worker's free slots first, spills over to the next worker, and queues excess requests. Equal prices use worker ID order; workers without a recorded rate come last. Recorded stopped instances are excluded.
+4. If a worker disappears, its outstanding lease expires and eligible work returns to the queue after retry backoff. Another healthy, compatible worker with a free slot can finish it within the job's deadline and attempt limit. A stale completion cannot capture a second charge. Existing streamed responses that already delivered text may require an idempotent client retry.
+
+To exercise both failover directions locally, run `python -m pytest tests/test_platform.py -k 'price_aware or survives_worker_loss'` against the dedicated local PostgreSQL test database. The tests use mock workers and synthetic hourly rates.
+
 ## Recorded batch walkthrough
 
 For operator-authenticated receipts, follow [Sign, rotate and verify operator receipts](auditable-execution-receipts.md#sign-rotate-and-verify-operator-receipts). Verify the complete envelope before consuming its usage or billing fields.

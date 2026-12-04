@@ -43,11 +43,11 @@ def body(n=1, **kwargs):
     }
 
 
-def register(client, worker_id="worker"):
+def register(client, worker_id="worker", capacity=16, instance_id=None):
     r = client.post(
         "/internal/workers/register",
         headers={"Authorization": "Bearer local-worker-only"},
-        json={"id": worker_id, "capacity": 16},
+        json={"id": worker_id, "capacity": capacity, "provider_instance_id": instance_id},
     )
     assert r.status_code == 200, r.text
     return {"Authorization": "Bearer " + r.json()["worker_token"]}
@@ -74,8 +74,32 @@ def drain(client, wh):
             assert r.status_code == 200, r.text
 
 
-def test_chat_completion_survives_worker_loss_and_replay(client, headers):
-    first = register(client, "first")
+@pytest.fixture(params=["aws", "runpod"])
+def priced_workers(request, client, monkeypatch):
+    from packages.common.economics import record_attachment
+
+    monkeypatch.setattr(settings(), "price_aware_dispatch_enabled", True)
+    workers = {}
+    for provider, instance_id in [("aws", "aws:us-east-1:i-0123456789abcdef0"), ("runpod", "pod-test")]:
+        cheaper = provider == request.param
+        with Session.begin() as session:
+            record_attachment(session, instance_id, provider, "test-gpu", 500000 if cheaper else 900000, now())
+        workers[cheaper] = (provider, register(client, provider, capacity=1, instance_id=instance_id))
+    return workers[True], workers[False]
+
+
+def test_price_aware_dispatch_uses_spare_capacity(client, headers, priced_workers):
+    (cheap, _), (other, _) = priced_workers
+    jid = client.post("/v1/jobs", json=body(3), headers=headers).json()["id"]
+    with Session.begin() as session:
+        schedule(session)
+        rows = session.scalars(select(Work).where(Work.job_id == jid)).all()
+        assert len(rows) == 3
+        assert {(r.status, r.worker_id) for r in rows} == {("leased", cheap), ("leased", other), ("queued", None)}
+
+
+def test_chat_completion_survives_worker_loss_and_replay(client, headers, priced_workers):
+    (first_id, first), (_, replacement) = priced_workers
     payload = {"model": "qwen3-4b", "messages": [{"role": "user", "content": "Hello"}]}
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(client.post, "/v1/chat/completions", headers=headers, json=payload)
@@ -89,9 +113,8 @@ def test_chat_completion_survives_worker_loss_and_replay(client, headers):
             time.sleep(0.05)
         assert len(claims) == 1
         claim = claims[0]
-        replacement = register(client, "replacement")
         with Session.begin() as session:
-            session.get(Worker, "first").heartbeat = now() - timedelta(hours=1)
+            session.get(Worker, first_id).heartbeat = now() - timedelta(hours=1)
             session.get(Work, claim["id"]).lease_until = now() - timedelta(seconds=1)
         with Session.begin() as session:
             schedule(session)
@@ -116,6 +139,19 @@ def test_chat_completion_survives_worker_loss_and_replay(client, headers):
         }
         assert session.scalar(select(func.count()).select_from(Ledger).where(Ledger.kind == "capture")) == 1
         assert reconcile(session) == []
+
+
+def test_price_aware_placement_skips_stopped_capacity(client, headers, priced_workers):
+    from packages.common.db import Instance
+
+    (cheap, _), (other, _) = priced_workers
+    register(client, "aaa-unpriced", capacity=1)
+    jid = client.post("/v1/jobs", json=body(1), headers=headers).json()["id"]
+    with Session.begin() as session:
+        worker = session.get(Worker, cheap)
+        session.get(Instance, worker.provider_instance_id).terminated = True
+        schedule(session)
+        assert session.scalar(select(Work.worker_id).where(Work.job_id == jid)) == other
 
 
 def test_stream_preview_and_settled_receipt(client, headers, monkeypatch):

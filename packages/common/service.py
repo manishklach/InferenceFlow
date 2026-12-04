@@ -2,7 +2,7 @@ import hashlib
 import json
 from datetime import timedelta
 from sqlalchemy import select, func, text, or_, and_
-from packages.common.db import Tenant, Wallet, Ledger, Key, Job, Work, Worker, Usage, Audit, now
+from packages.common.db import Tenant, Wallet, Ledger, Key, Job, Work, Worker, Usage, Audit, Instance, now
 from packages.common.security import digest, token, encrypt, decrypt
 from packages.common.config import settings
 from packages.common.tokenizer import count_prompt, cost
@@ -417,14 +417,12 @@ def schedule(s):
             if r.status in {"queued", "leased"} and j.target <= now():
                 terminal(s, r, "expired")
     s.flush()
-    workers = list(
-        s.scalars(
-            select(Worker)
-            .where(Worker.heartbeat > now() - timedelta(seconds=90), Worker.expires_at > now())
-            .order_by(Worker.id)
-            .with_for_update(skip_locked=True)
-        )
-    )
+    eligible = select(Worker).where(Worker.heartbeat > now() - timedelta(seconds=90), Worker.expires_at > now())
+    if settings().price_aware_dispatch_enabled:
+        eligible = (eligible.outerjoin(Instance, Instance.id == Worker.provider_instance_id)
+                    .where(or_(Instance.id.is_(None), Instance.terminated.is_(False)))
+                    .order_by(Instance.hourly_micro_usd.asc().nulls_last()))
+    workers = list(s.scalars(eligible.order_by(Worker.id).with_for_update(of=Worker, skip_locked=True)))
     from packages.common.scheduling import context
     estimator = context(s)[0] if settings().scheduler_v2_enabled else None
     for worker in workers:

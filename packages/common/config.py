@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     lease_seconds: int = 60
     max_attempts: int = 3
     scheduler_v2_enabled: bool = False
+    price_aware_dispatch_enabled: bool = False
     adaptive_dispatch_enabled: bool = False
     default_completion_target_seconds: int = Field(default=3600, ge=1, le=86400)
     estimator_input_tokens_per_second: float = Field(default=100, gt=0)
