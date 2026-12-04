@@ -9,6 +9,8 @@
 
 ## Recorded batch walkthrough
 
+For operator-authenticated receipts, follow [Sign, rotate and verify operator receipts](auditable-execution-receipts.md#sign-rotate-and-verify-operator-receipts). Verify the complete envelope before consuming its usage or billing fields.
+
 This is a recording of the working platform using **real HTTP requests, PostgreSQL, scheduler and worker processes, and synthetic mock inference**. It covers sign-in, prepaid admission, queueing, execution, result retrieval, metering, settlement, SDK integration, idempotency and cancellation.
 
 The recorded run used $10 of seeded development credit, not a payment. No GPU was rented, no Stripe call was made, and no real model output is claimed. A deliberate ten-second mock delay makes the running state visible; it is not a performance measurement. Published assets contain synthetic data, truncated key prefixes and public job metadata. Full credentials and private runtime configuration are excluded; the demo SDK key was revoked on shutdown.

@@ -3,6 +3,8 @@ from datetime import timezone
 from sqlalchemy import select
 from packages.common.db import Ledger, ModelPrice, ModelVersion, Usage
 from packages.common.receipt_format import canonical_sha256
+from packages.common.config import settings
+from packages.common.receipt_signing import load_signer, sign_receipt
 
 
 def stamp(value):
@@ -45,4 +47,8 @@ def execution_receipt(session, job, work):
             "submitted_at": stamp(job.created_at), "completed_at": stamp(work.completed_at),
             "deadline_at": stamp(job.target), "late": work.late},
         "attestation": "operator_record_unsigned"}
-    return {"receipt": receipt, "sha256": canonical_sha256(receipt)}
+    envelope = {}
+    if path := settings().receipt_signing_key_file:
+        receipt["attestation"] = "operator_record_signed"
+        envelope["signature"] = sign_receipt(receipt, load_signer(path))
+    return {**envelope, "receipt": receipt, "sha256": canonical_sha256(receipt)}

@@ -8,6 +8,39 @@ from packages.common.service import purge
 from tests.test_platform import body, register, drain
 
 
+def test_operator_signature_rotation(client, headers, tmp_path, monkeypatch):
+    from copy import deepcopy
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from packages.common.config import settings
+    from packages.python_sdk import verify_signed_receipt
+
+    jid = client.post("/v1/jobs", json=body(), headers=headers).json()["id"]
+    drain(client, register(client))
+    url = f"/v1/jobs/{jid}/receipts"
+    trusted = []
+    exports = []
+    for name in ("first", "second"):
+        key = Ed25519PrivateKey.generate()
+        path = tmp_path / name
+        path.write_bytes(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+        monkeypatch.setattr(settings(), "receipt_signing_key_file", str(path))
+        trusted.append(key.public_key().public_bytes(ser.Encoding.PEM, ser.PublicFormat.SubjectPublicKeyInfo))
+        envelope = client.get(url, headers=headers).json()["items"][0]
+        assert verify_signed_receipt(envelope, trusted)
+        exports.append(envelope)
+    assert exports[0]["signature"]["kid"] != exports[1]["signature"]["kid"]
+    assert verify_signed_receipt(exports[0], trusted)
+    assert not verify_signed_receipt(exports[0], trusted[1:])
+    tampered = deepcopy(exports[1])
+    tampered["receipt"]["usage"]["input_tokens"] += 1
+    tampered["sha256"] = canonical_sha256(tampered["receipt"])
+    assert not verify_signed_receipt(tampered, trusted)
+    unsigned = exports[1].copy()
+    del unsigned["signature"]
+    assert not verify_signed_receipt(unsigned, trusted)
+
+
 def test_receipts_are_tenant_scoped_paginated_and_read_only(client, headers, tenant):
     submitted = client.post('/v1/jobs', json=body(2), headers=headers).json()
     path = '/v1/jobs/'+submitted['id']+'/receipts'

@@ -30,6 +30,9 @@ REGISTRY.register(PlatformCollector())
 @asynccontextmanager
 async def lifespan(app):
     settings().validate_runtime()
+    if settings().receipt_signing_key_file:
+        from packages.common.receipt_signing import load_signer
+        load_signer(settings().receipt_signing_key_file)
     yield
 
 

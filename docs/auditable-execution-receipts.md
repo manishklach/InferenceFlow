@@ -32,7 +32,48 @@ Receipts record:
 
 The envelope contains `receipt` plus `sha256`. Schema `inferenceflow.execution-receipt.v1` hashes JSON with sorted keys, separators `,`/`:`, UTF-8, unescaped Unicode, no NaN, and no trailing newline. Output hashes use raw UTF-8 output text. The SDK verifier rejects a changed body under its original digest.
 
-The receipt is **unsigned operator evidence**. Anyone who changes both the body and digest can produce another self-consistent envelope. This is not tamper-proof storage, a digital signature, independent execution attestation, a guarantee of determinism, or proof of no retention. Existing encrypted-content retention rules remain unchanged. Hashes may reveal predictable low-entropy content by guessing; treat exported receipts as customer data. No public receipts or cross-tenant job-history dataset is created.
+With signing disabled, anyone who changes both the body and digest can produce another self-consistent envelope. Treat exported receipts as customer data. Hashes can reveal predictable content by guessing.
+
+## Sign, rotate and verify operator receipts
+
+**Generate an operator key.** On a trusted operator machine with OpenSSL, choose a new versioned filename outside the repository and Docker build context. In a private directory run:
+
+```bash
+umask 077
+openssl genpkey -algorithm ED25519 -out receipt-01.pem
+openssl pkey -in receipt-01.pem -pubout -out receipt-01.pub.pem
+```
+
+**Enable signing on the API.** Mount the private PEM read-only, readable by the API process (UID 10001 in the supplied image). For Compose, add the following to `compose.receipts.yml` and set `RECEIPT_KEY_HOST_PATH` to the absolute private PEM path. The worker needs no signing key.
+
+```yaml
+services:
+  api:
+    environment:
+      RECEIPT_SIGNING_KEY_FILE: /run/secrets/operator-receipt.pem
+    volumes:
+      - "${RECEIPT_KEY_HOST_PATH:?Set the absolute PEM path}:/run/secrets/operator-receipt.pem:ro"
+```
+
+```bash
+docker compose -f docker-compose.yml -f compose.receipts.yml up -d --force-recreate --no-deps api
+```
+
+The API validates its configured key at startup and signs each receipt when it is fetched. Export the complete envelope, including its signature. Signing binds the operator to the recorded contents; independent validation of token measurement or settlement still requires execution or ledger evidence.
+
+**Verify in the Python SDK.** Distribute the public PEM to verifiers through a trusted channel. Store approved public PEMs in a directory controlled by the verifier. The SDK matches the signature's key ID to the SHA-256 fingerprint of a trusted raw Ed25519 public key. The digest-only `verify_receipt` helper remains available for older receipts.
+
+```python
+from pathlib import Path
+from packages.python_sdk import verify_signed_receipt
+
+trusted = [p.read_bytes() for p in Path("/etc/inferenceflow/trusted-receipt-keys").glob("*.pub.pem")]
+for envelope in client.get_receipts(job_id)["items"]:
+    if not verify_signed_receipt(envelope, trusted):
+        raise ValueError("Receipt lacks a valid signature from a trusted operator key")
+```
+
+**Rotate.** Generate a second pair under fresh filenames. Distribute the second public key alongside the first before switching any API replica. Set the mount source to the new private PEM and recreate every API replica. Fetch a receipt and verify that its `signature.kid` changed and the SDK accepts it. Retire the old private key from the API. Keep the old public key trusted for verification of previously exported envelopes. Fetching the same historical job again produces a receipt signed with the current key. For a compromised key, remove its public key from the trust set; this also rejects previously exported signatures made with it.
 
 Migration `0008` adds three nullable metadata columns. Reserve/capture/release algorithms, pricing and wallet mutation paths remain unchanged; submission/finalization only add content hash metadata.
 

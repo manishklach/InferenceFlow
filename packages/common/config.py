@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     credential_hash_previous_keys: list[str] = []
     encryption_keys: dict[str, str] = {}
     encryption_active_key: str = ""
+    receipt_signing_key_file: str = ""
     encryption_legacy_secret: str = ""
     execution_mode: str = "mock"
     mock_latency_seconds: float = Field(default=0.01, ge=0, le=30)
